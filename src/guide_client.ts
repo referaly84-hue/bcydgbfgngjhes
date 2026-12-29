@@ -639,7 +639,7 @@ function renderHomeWelcomeBanner(host: HTMLElement, helpers: GuideHelpers) {
             </p>
             <div class="guide-welcome-actions">
               <a href="${primarySection}" class="btn guide-btn-primary">📘 Открыть полный гайд</a>
-              <button type="button" class="btn alt sm" id="guide_banner_dismiss" style="padding:4px 9px;font-size:12px" title="Скрыть только на этот визит — инструкция вернётся, пока вы не выполните чек-лист или не нажмёте «Всё понятно» на последней странице">Скрыть на сейчас</button>
+              <button type="button" class="btn alt sm" id="guide_banner_dismiss" style="padding:4px 9px;font-size:12px" title="Скрыть только на этот визит — инструкция вернётся, пока вы не выполните чек-лист или не нажмёте «Всё понятно» на шаге 5">Скрыть на сейчас</button>
             </div>
           </div>
         </div>
@@ -1720,6 +1720,36 @@ function renderSectionLeagues(checks: Record<string, boolean>, e: (s: any) => st
       </div>
 
       ${renderDayChecklistPanel('leagues', checks, e)}
+
+      ${(() => {
+        const totals = getChecklistTotals(checks);
+        const completed = isGuideCompleted(checks);
+        return `
+      <div class="panel" id="guide_finish_panel" style="${completed ? 'background:#f0fdf4;border-color:#86efac' : ''}">
+        <div class="row sp" style="gap:12px;align-items:center;flex-wrap:wrap">
+          <div style="min-width:220px;flex:1">
+            <h2 style="margin:0">${completed ? '✅ Инструкция пройдена' : 'Завершение инструкции'}</h2>
+            <p class="muted small" id="guide_finish_status" style="margin:4px 0 0">
+              ${completed
+                ? 'Стартовый баннер на главной скрыт. При необходимости его можно вернуть.'
+                : 'Баннер инструкции на главной останется, пока вы не выполните все пункты чек-листа или не нажмёте «Всё понятно».'}
+            </p>
+          </div>
+          <div class="guide-progress-readout">
+            Всего по чек-листу: <b id="guide_overall_progress">${totals.done} / ${totals.total}</b>
+          </div>
+        </div>
+        <div class="g-progress-track" aria-hidden="true" style="margin-top:10px">
+          <div class="g-progress-fill" id="guide_overall_bar" style="width:${totals.pct}%"></div>
+        </div>
+        <div class="guide-card-actions" style="margin-top:8px">
+          ${completed
+            ? `<a href="/" class="btn guide-btn-primary">🏠 На главную</a>
+               ${isGuideAcknowledged() ? `<button type="button" class="btn alt sm" id="guide_reset_ack">Показать инструкцию снова</button>` : ''}`
+            : `<button type="button" class="btn guide-btn-primary" id="guide_finish_ack">✅ Всё понятно, скрыть инструкцию</button>`}
+        </div>
+      </div>`;
+      })()}
     </div>
   `;
 }
@@ -1783,36 +1813,6 @@ function renderSectionFaq(
       </div>
 
       ${renderDayChecklistPanel('faq', checks, e)}
-
-      ${(() => {
-        const totals = getChecklistTotals(checks);
-        const completed = isGuideCompleted(checks);
-        return `
-      <div class="panel" id="guide_finish_panel" style="${completed ? 'background:#f0fdf4;border-color:#86efac' : ''}">
-        <div class="row sp" style="gap:12px;align-items:center;flex-wrap:wrap">
-          <div style="min-width:220px;flex:1">
-            <h2 style="margin:0">${completed ? '✅ Инструкция пройдена' : 'Завершение инструкции'}</h2>
-            <p class="muted small" id="guide_finish_status" style="margin:4px 0 0">
-              ${completed
-                ? 'Стартовый баннер на главной скрыт. При необходимости его можно вернуть.'
-                : 'Баннер инструкции на главной останется, пока вы не выполните все пункты чек-листа или не нажмёте «Всё понятно».'}
-            </p>
-          </div>
-          <div class="guide-progress-readout">
-            Всего по чек-листу: <b id="guide_overall_progress">${totals.done} / ${totals.total}</b>
-          </div>
-        </div>
-        <div class="g-progress-track" aria-hidden="true" style="margin-top:10px">
-          <div class="g-progress-fill" id="guide_overall_bar" style="width:${totals.pct}%"></div>
-        </div>
-        <div class="guide-card-actions" style="margin-top:8px">
-          ${completed
-            ? `<a href="/" class="btn guide-btn-primary">🏠 На главную</a>
-               ${isGuideAcknowledged() ? `<button type="button" class="btn alt sm" id="guide_reset_ack">Показать инструкцию снова</button>` : ''}`
-            : `<button type="button" class="btn guide-btn-primary" id="guide_finish_ack">✅ Всё понятно, скрыть инструкцию</button>`}
-        </div>
-      </div>`;
-      })()}
     </div>
   `;
 }
@@ -2020,7 +2020,7 @@ function renderGuidePage(app: HTMLElement, helpers: GuideHelpers, rawSection?: s
         if (ovProg) ovProg.textContent = `${totals.done} / ${totals.total}`;
         const ovBar = app.querySelector('#guide_overall_bar') as HTMLElement | null;
         if (ovBar) ovBar.style.width = `${totals.pct}%`;
-        if (activeSection === 'faq' && wasCompleted !== isGuideCompleted(checks)) {
+        if (activeSection === 'leagues' && wasCompleted !== isGuideCompleted(checks)) {
           paint();
         }
       };
