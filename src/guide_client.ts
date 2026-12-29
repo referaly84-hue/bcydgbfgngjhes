@@ -21,8 +21,9 @@ declare global {
   }
 }
 
-const GUIDE_SEEN_KEY = 'rpl_guide_seen';
+const GUIDE_ACK_KEY = 'rpl_guide_acknowledged_v1';
 const GUIDE_CHECK_KEY = 'rpl_guide_checklist_v1';
+const GUIDE_SESSION_HIDE_KEY = 'rpl_guide_hidden_session_v1';
 
 const IMG_HERO = '/src/assets/images/guide_hero_stadium_1797430456388.webp';
 const IMG_FAN = '/src/assets/images/guide_fan_predictions_1797430455918.webp';
@@ -508,6 +509,47 @@ function safeWriteChecks(map: Record<string, boolean>) {
   } catch {}
 }
 
+function getAllChecklistItems(): ChecklistItem[] {
+  return Object.values(CHAPTER_CHECKLISTS).flatMap((cfg) => cfg.items);
+}
+
+function getChecklistTotals(checks: Record<string, boolean>) {
+  const all = getAllChecklistItems();
+  const total = all.length;
+  const done = all.filter((it) => Boolean(checks[it.id])).length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  return { done, total, pct, allDone: total > 0 && done >= total };
+}
+
+function isGuideAcknowledged(): boolean {
+  try {
+    return localStorage.getItem(GUIDE_ACK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setGuideAcknowledged(acknowledged: boolean) {
+  try {
+    if (acknowledged) localStorage.setItem(GUIDE_ACK_KEY, '1');
+    else localStorage.removeItem(GUIDE_ACK_KEY);
+    sessionStorage.removeItem(GUIDE_SESSION_HIDE_KEY);
+  } catch {}
+}
+
+function isBannerHiddenForSession(): boolean {
+  try {
+    return sessionStorage.getItem(GUIDE_SESSION_HIDE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function isGuideCompleted(checks?: Record<string, boolean>): boolean {
+  if (isGuideAcknowledged()) return true;
+  return getChecklistTotals(checks ?? safeReadChecks()).allDone;
+}
+
 function normalizeSection(raw?: string): GuideSectionKey {
   const v = String(raw || '').toLowerCase().trim();
   if (v === 'deadlines' || v === 'tactics' || v === 'limits' || v === 'away') return 'deadlines';
@@ -570,11 +612,9 @@ function figureCardHtml(src: string, alt: string, caption: string, fallbackIcon 
 
 function renderHomeWelcomeBanner(host: HTMLElement, helpers: GuideHelpers) {
   if (!host) return;
-  let seen = false;
-  try {
-    seen = localStorage.getItem(GUIDE_SEEN_KEY) === '1';
-  } catch {}
-  if (seen) {
+  const checks = safeReadChecks();
+  const totals = getChecklistTotals(checks);
+  if (isGuideCompleted(checks) || isBannerHiddenForSession()) {
     clearEl(host);
     return;
   }
@@ -590,7 +630,7 @@ function renderHomeWelcomeBanner(host: HTMLElement, helpers: GuideHelpers) {
         <div class="g-welcome-media">
           <img src="${IMG_HERO}" alt="Арена VRPL" loading="lazy" referrerpolicy="no-referrer" data-hide-on-error />
           <div class="g-welcome-media-scrim">
-            <div class="guide-kicker-line">Полный гид · ${e(ctx.roleText)}</div>
+            <div class="guide-kicker-line">Полный гид · ${e(ctx.roleText)} · Чек-лист ${totals.done}/${totals.total}</div>
             <h2 class="guide-welcome-title">Впервые в VRPL?</h2>
             <p class="guide-welcome-desc">
               ${isClub
@@ -599,7 +639,7 @@ function renderHomeWelcomeBanner(host: HTMLElement, helpers: GuideHelpers) {
             </p>
             <div class="guide-welcome-actions">
               <a href="${primarySection}" class="btn guide-btn-primary">📘 Открыть полный гайд</a>
-              <button type="button" class="btn alt sm" id="guide_banner_dismiss" style="padding:4px 9px;font-size:12px">Скрыть</button>
+              <button type="button" class="btn alt sm" id="guide_banner_dismiss" style="padding:4px 9px;font-size:12px" title="Скрыть только на этот визит — инструкция вернётся, пока вы не выполните чек-лист или не нажмёте «Всё понятно» на последней странице">Скрыть на сейчас</button>
             </div>
           </div>
         </div>
@@ -635,7 +675,7 @@ function renderHomeWelcomeBanner(host: HTMLElement, helpers: GuideHelpers) {
   if (dismissBtn) {
     dismissBtn.onclick = () => {
       try {
-        localStorage.setItem(GUIDE_SEEN_KEY, '1');
+        sessionStorage.setItem(GUIDE_SESSION_HIDE_KEY, '1');
       } catch {}
       clearEl(host);
     };
@@ -1743,6 +1783,36 @@ function renderSectionFaq(
       </div>
 
       ${renderDayChecklistPanel('faq', checks, e)}
+
+      ${(() => {
+        const totals = getChecklistTotals(checks);
+        const completed = isGuideCompleted(checks);
+        return `
+      <div class="panel" id="guide_finish_panel" style="${completed ? 'background:#f0fdf4;border-color:#86efac' : ''}">
+        <div class="row sp" style="gap:12px;align-items:center;flex-wrap:wrap">
+          <div style="min-width:220px;flex:1">
+            <h2 style="margin:0">${completed ? '✅ Инструкция пройдена' : 'Завершение инструкции'}</h2>
+            <p class="muted small" id="guide_finish_status" style="margin:4px 0 0">
+              ${completed
+                ? 'Стартовый баннер на главной скрыт. При необходимости его можно вернуть.'
+                : 'Баннер инструкции на главной останется, пока вы не выполните все пункты чек-листа или не нажмёте «Всё понятно».'}
+            </p>
+          </div>
+          <div class="guide-progress-readout">
+            Всего по чек-листу: <b id="guide_overall_progress">${totals.done} / ${totals.total}</b>
+          </div>
+        </div>
+        <div class="g-progress-track" aria-hidden="true" style="margin-top:10px">
+          <div class="g-progress-fill" id="guide_overall_bar" style="width:${totals.pct}%"></div>
+        </div>
+        <div class="guide-card-actions" style="margin-top:8px">
+          ${completed
+            ? `<a href="/" class="btn guide-btn-primary">🏠 На главную</a>
+               ${isGuideAcknowledged() ? `<button type="button" class="btn alt sm" id="guide_reset_ack">Показать инструкцию снова</button>` : ''}`
+            : `<button type="button" class="btn guide-btn-primary" id="guide_finish_ack">✅ Всё понятно, скрыть инструкцию</button>`}
+        </div>
+      </div>`;
+      })()}
     </div>
   `;
 }
@@ -1773,10 +1843,6 @@ function renderGuidePage(app: HTMLElement, helpers: GuideHelpers, rawSection?: s
   const checks = safeReadChecks();
   const ctx = getUserContextSummary(helpers);
   const seasonName = String(S.st?.season || '2026/27');
-
-  try {
-    localStorage.setItem(GUIDE_SEEN_KEY, '1');
-  } catch {}
 
   const paint = () => {
     const bodyHtml =
@@ -1938,6 +2004,7 @@ function renderGuidePage(app: HTMLElement, helpers: GuideHelpers, rawSection?: s
         const id = el.dataset.guideChk || '';
         const sec = (el.dataset.guideChkSec || activeSection) as GuideSectionKey;
         if (!id) return;
+        const wasCompleted = isGuideCompleted(checks);
         checks[id] = (chk as HTMLInputElement).checked;
         safeWriteChecks(checks);
         const row = chk.closest('.guide-check-row');
@@ -1948,8 +2015,32 @@ function renderGuidePage(app: HTMLElement, helpers: GuideHelpers, rawSection?: s
         if (progEl) progEl.textContent = `${doneCnt} / ${list.length}`;
         const barEl = app.querySelector(`#guide_chk_bar_${sec}`) as HTMLElement | null;
         if (barEl) barEl.style.width = `${list.length ? Math.round((doneCnt / list.length) * 100) : 0}%`;
+        const totals = getChecklistTotals(checks);
+        const ovProg = app.querySelector('#guide_overall_progress');
+        if (ovProg) ovProg.textContent = `${totals.done} / ${totals.total}`;
+        const ovBar = app.querySelector('#guide_overall_bar') as HTMLElement | null;
+        if (ovBar) ovBar.style.width = `${totals.pct}%`;
+        if (activeSection === 'faq' && wasCompleted !== isGuideCompleted(checks)) {
+          paint();
+        }
       };
     });
+
+    const finishAckBtn = app.querySelector('#guide_finish_ack') as HTMLButtonElement | null;
+    if (finishAckBtn) {
+      finishAckBtn.onclick = () => {
+        setGuideAcknowledged(true);
+        navigateApp('/');
+      };
+    }
+
+    const resetAckBtn = app.querySelector('#guide_reset_ack') as HTMLButtonElement | null;
+    if (resetAckBtn) {
+      resetAckBtn.onclick = () => {
+        setGuideAcknowledged(false);
+        paint();
+      };
+    }
 
     app.querySelectorAll('[data-faq-toggle]').forEach((btn) => {
       (btn as HTMLButtonElement).onclick = () => {
