@@ -1185,7 +1185,6 @@ describe("PostgreSQL transactional lineup, dict, session & fallback safeguards",
         },
       });
     }
-    // 10 defenders with identical short stat line (<30 chars) should NOT be wiped as boilerplate
     for (let i = 0; i < 10; i++) {
       rows.push({
         id: `def_${i}`,
@@ -1203,7 +1202,6 @@ describe("PostgreSQL transactional lineup, dict, session & fallback safeguards",
         },
       });
     }
-    // Unique profile with 48 matches and 1 G+A and hype epithet
     rows.push({
       id: "low_out",
       pos: 20,
@@ -1218,7 +1216,6 @@ describe("PostgreSQL transactional lineup, dict, session & fallback safeguards",
         stats2y: "48 матчей, 1 гол, 0 передач",
       },
     });
-    // Unique profile with 45 matches and 5 G+A and hype epithet (should stay untouched)
     rows.push({
       id: "high_out",
       pos: 21,
@@ -1233,7 +1230,6 @@ describe("PostgreSQL transactional lineup, dict, session & fallback safeguards",
         stats2y: "45 матчей, 3 гола, 2 передачи",
       },
     });
-    // Unique profile with 20 matches and 0 G+A (<40 matches, should stay untouched)
     rows.push({
       id: "young_low",
       pos: 22,
@@ -1281,7 +1277,6 @@ describe("PostgreSQL transactional lineup, dict, session & fallback safeguards",
     assert.equal(plan.toUpdate.find((x: any) => x.id === "high_out"), undefined);
     assert.equal(plan.toUpdate.find((x: any) => x.id === "young_low"), undefined);
 
-    // Idempotency check
     const updatedMap = new Map(plan.toUpdate.map((x: any) => [x.id, x.next]));
     const secondRows = rows.map((r) => (updatedMap.has(r.id) ? { ...r, data: updatedMap.get(r.id) } : r));
     const secondPlan = buildCleanupPlan(secondRows, { includeItems: true });

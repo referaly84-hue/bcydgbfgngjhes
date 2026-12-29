@@ -17,7 +17,6 @@ declare global {
   }
 }
 
-
 function ensureMoraleStyles() {
   if (typeof document === "undefined") return;
   let st = document.getElementById("rpl_morale_styles") as HTMLStyleElement | null;

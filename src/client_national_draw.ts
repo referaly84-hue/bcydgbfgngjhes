@@ -578,9 +578,9 @@ async function pgNational(app: any, subTeam?: any) {
 let WEATHER_CITY = 'Москва';
 let WEATHER_DATE = new Date().toISOString().slice(0, 10);
 let DRAW_CTX: any = {
-  tourn: 'cup_rpl', 
-  mediaMode: 'groups', 
-  stage: 'warmup', 
+  tourn: 'cup_rpl',
+  mediaMode: 'groups',
+  stage: 'warmup',
   data: null,
   step: 0,
   maxSteps: 16,
@@ -589,8 +589,8 @@ let DRAW_CTX: any = {
   postdrawStep: 0,
   postdrawAuto: false,
   auto: false,
-  speed: 1, 
-  INTERVAL_MS: 7000, 
+  speed: 1,
+  INTERVAL_MS: 7000,
   timer: null,
   warmupTimer: null,
   postdrawTimer: null,
@@ -748,7 +748,7 @@ function playFanfareSound() {
   if (!DRAW_CTX.sound) return;
   const ctx = getDrawAudio(); if (!ctx) return;
   try {
-    const notes = [261.63, 329.63, 392.00, 523.25]; 
+    const notes = [261.63, 329.63, 392.00, 523.25];
     const now = ctx.currentTime;
     notes.forEach((freq: any, idx: any) => {
       const osc = ctx.createOscillator();
@@ -931,7 +931,7 @@ function initDrawTournament(type: any) {
   DRAW_CTX.step = 0;
   DRAW_CTX.warmupStep = 0;
   DRAW_CTX.postdrawStep = 0;
-  DRAW_CTX.stage = 'warmup'; 
+  DRAW_CTX.stage = 'warmup';
   DRAW_CTX.history = [];
   DRAW_CTX.currentBall = null;
   if (DRAW_CTX.timer) { clearInterval(DRAW_CTX.timer); DRAW_CTX.timer = null; }

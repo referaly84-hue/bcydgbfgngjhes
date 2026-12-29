@@ -2159,7 +2159,7 @@ async function pgClub(app: any) {
         <h3 style="margin:0 0 6px">Предложить товарищеский матч</h3>
         ${fr.breaks.length ? `
         <div class="muted small" style="margin-bottom:10px">Бюджет клуба: <b>${__cliCtx.e(c.formattedBudget)}</b>. Бюджет матча спишется после всех согласий. Выберите соперника, место, игровое время в сетке сезона и настоящее время трансляции.</div>
-        
+
         <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
           <label class="small" style="flex:2;min-width:220px">Соперник<br><select id="fr_opp" style="width:100%"><option value="">— выберите команду —</option>
             ${Object.keys(groups).map((g: any) => `<optgroup label="${__cliCtx.e(g)}">${groups[g].map((t: any) => `<option value="${t.id}" data-comp="${__cliCtx.e(t.comp)}">${__cliCtx.e(t.name)}</option>`).join('')}</optgroup>`).join('')}

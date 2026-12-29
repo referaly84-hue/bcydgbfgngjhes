@@ -255,7 +255,7 @@ export async function renderAdminSquadsOfficialsTab(rt: AdminTabRuntime): Promis
     };
     const btnPorStop = __cliCtx.$('#btn_por_stop');
     if (btnPorStop) btnPorStop.onclick = async () => { await __cliCtx.api('/admin/players/portraits-stop', {}); __cliCtx.toast('Останавливаю после текущей пачки…'); };
-    porPoll(); 
+    porPoll();
 
     const btnClearAllPl = __cliCtx.$('#btn_clear_all_players');
     if (btnClearAllPl) btnClearAllPl.onclick = async () => {
