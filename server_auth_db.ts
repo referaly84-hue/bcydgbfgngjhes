@@ -2470,6 +2470,7 @@ __srvCtx.app.post("/api/admin/database/cleanup-player-templates", __srvCtx.admin
   const apply = Boolean(req.body?.apply);
   const trimLong = Boolean(req.body?.trimLong);
   const includeItems = req.body?.includeItems !== false;
+  const repeatThreshold = Math.max(2, Math.min(100, Math.floor(Number(req.body?.repeatThreshold) || 10)));
   const rawReasons = Array.isArray(req.body?.reasons) ? req.body.reasons : null;
   const reasons = rawReasons ? rawReasons.map((x: any) => String(x || "")).filter((x: string) => ALLOWED_CLEANUP_REASONS.has(x)) : null;
   const hasSelectedIds = Array.isArray(req.body?.selectedIds);
@@ -2496,7 +2497,7 @@ __srvCtx.app.post("/api/admin/database/cleanup-player-templates", __srvCtx.admin
       __srvCtx.stabilityCtrl?.recordDatabaseError("PostgreSQL cleanup-player-templates(select)", e);
       return __srvCtx.fail(res, "Не удалось прочитать игроков из PostgreSQL: " + (e?.message || e), 503);
     }
-    const plan = buildCleanupPlan(qRes.rows, { trimLong, reasons, includeItems: !apply && includeItems });
+    const plan = buildCleanupPlan(qRes.rows, { trimLong, reasons, repeatThreshold, includeItems: !apply && includeItems });
     const targetUpdates = selectedSet ? plan.toUpdate.filter((x: any) => selectedSet.has(String(x.id))) : plan.toUpdate;
     if (!apply || !targetUpdates.length) {
       return res.json({
@@ -2504,6 +2505,8 @@ __srvCtx.app.post("/api/admin/database/cleanup-player-templates", __srvCtx.admin
         mode: apply ? "apply" : "dry-run",
         applied: false,
         trimLong,
+        repeatThreshold: plan.repeatThreshold,
+        repeatStats: plan.repeatStats,
         storage: "postgresql",
         totalPlayers: plan.totalPlayers,
         updateCount: apply ? targetUpdates.length : plan.updateCount,
@@ -2588,6 +2591,8 @@ __srvCtx.app.post("/api/admin/database/cleanup-player-templates", __srvCtx.admin
       applied: true,
       appliedIds: targetUpdates.map((x: any) => x.id),
       trimLong,
+      repeatThreshold: plan.repeatThreshold,
+      repeatStats: plan.repeatStats,
       storage: "postgresql",
       totalPlayers: plan.totalPlayers,
       updateCount: targetUpdates.length,
@@ -2610,7 +2615,7 @@ __srvCtx.app.post("/api/admin/database/cleanup-player-templates", __srvCtx.admin
       team_name: t?.name || "Без клуба"
     };
   });
-  const plan = buildCleanupPlan(rows, { trimLong, reasons, includeItems: !apply && includeItems });
+  const plan = buildCleanupPlan(rows, { trimLong, reasons, repeatThreshold, includeItems: !apply && includeItems });
   const targetUpdates = selectedSet ? plan.toUpdate.filter((x: any) => selectedSet.has(String(x.id))) : plan.toUpdate;
   if (apply && targetUpdates.length > 0) {
     const updatedMap = new Map<string, any>();
@@ -2625,6 +2630,8 @@ __srvCtx.app.post("/api/admin/database/cleanup-player-templates", __srvCtx.admin
     applied: Boolean(apply && targetUpdates.length > 0),
     appliedIds: apply ? targetUpdates.map((x: any) => x.id) : [],
     trimLong,
+    repeatThreshold: plan.repeatThreshold,
+    repeatStats: plan.repeatStats,
     storage: "local",
     totalPlayers: plan.totalPlayers,
     updateCount: apply ? targetUpdates.length : plan.updateCount,

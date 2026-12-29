@@ -620,18 +620,21 @@ export async function renderAdminAiSystemSettingsTab(rt: AdminTabRuntime): Promi
         <div class="row sp" style="flex-wrap:wrap;gap:8px;align-items:center">
           <div>
             <b style="font-size:13px">🧹 Просмотр и выборочная очистка шаблонных описаний игроков</b>
-            <div class="small muted">Сначала загрузите список изменений, отфильтруйте по лиге/типу/имени, снимите галочки с тех, кого не нужно трогать, и примените только к выбранным. В PostgreSQL создаётся бэкап-таблица и кэш в памяти обновляется сразу.</div>
+            <div class="small muted">Заменяет одинаковые шаблонные <code>form</code>/<code>character</code>/<code>stats2y</code> и повторяющиеся 10+ раз <code>style</code> на нейтрально-честные формулировки с учётом лиги команды, а при 0–2 Г+П за 40+ матчей убирает эпитеты «разрывает оборону». Реальные индивидуальные профили игроков не трогает. В PostgreSQL создаётся бэкап-таблица и кэш в памяти обновляется сразу.</div>
           </div>
         </div>
         <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px">
-          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="style:template" checked style="width:auto"> Шаблонный <code>style</code></label>
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="style:template" checked style="width:auto"> Шаблонный / 10+ повторов <code>style</code></label>
           <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="style:star_comparison" checked style="width:auto"> Сравнения со звёздами мира</label>
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="style:hype_mismatch" checked style="width:auto"> «Разрывает оборону» при 0–2 Г+П / 40+ игр</label>
           <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="form:broken_object" checked style="width:auto"> Битый <code>form</code> (<code>[object Object]</code>)</label>
-          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="form:template" checked style="width:auto"> Шаблонный <code>form</code></label>
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="form:template" checked style="width:auto"> Шаблонный / повторяющийся <code>form</code></label>
           <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="form:national_template" checked style="width:auto"> Шаблонный <code>form</code> (сборные)</label>
-          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="character:template" checked style="width:auto"> Шаблонный <code>character</code></label>
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="character:template" checked style="width:auto"> Шаблонный / повторяющийся <code>character</code></label>
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="stats2y:template" checked style="width:auto"> Шаблонный / повторяющийся <code>stats2y</code></label>
           <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" class="pg-cleanup-reason" value="news:template" checked style="width:auto"> Шумовой <code>news</code></label>
           <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" id="pg_cleanup_trim_long" checked style="width:auto"> Подрезать длинные досье (<code>--trim-long</code>)</label>
+          <label style="display:inline-flex;align-items:center;gap:5px;margin:0">Порог повторов: <input type="number" id="pg_cleanup_repeat_threshold" min="2" max="100" value="10" style="width:64px;padding:3px 6px;margin:0;font-size:12px"></label>
         </div>
         <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button type="button" class="btn alt sm" id="pg_cleanup_dry_btn">🔍 Загрузить предпросмотр</button>
@@ -1016,20 +1019,50 @@ export async function renderAdminAiSystemSettingsTab(rt: AdminTabRuntime): Promi
       if (selCountEl) selCountEl.textContent = String(count);
     };
 
+    const CLEANUP_REASON_LABELS: Record<string, string> = {
+      'style:template': 'Шаблонный / повторяющийся style',
+      'style:star_comparison': 'Сравнения со звёздами',
+      'style:hype_mismatch': '«Разрывает оборону» (0–2 Г+П / 40+)',
+      'form:broken_object': 'Битый form ([object Object])',
+      'form:template': 'Шаблонный / повторяющийся form',
+      'form:national_template': 'Шаблонный form (сборные)',
+      'character:template': 'Шаблонный / повторяющийся character',
+      'stats2y:template': 'Шаблонный / повторяющийся stats2y',
+      'news:template': 'Шумовой news',
+      'style:trim': 'Длинный style (>360)',
+      'form:trim': 'Длинный form (>240)',
+      'stats2y:trim': 'Длинный stats2y (>300)',
+      'news:trim': 'Длинный news (>260)'
+    };
+
+    const formatCleanupMetaBadges = (meta: any, e: (s: any) => string) => {
+      if (!meta || typeof meta !== 'object') return '';
+      const badges: string[] = [];
+      if (meta.styleRepeatCount) badges.push(`style повтор ×${e(meta.styleRepeatCount)}`);
+      if (meta.formRepeatCount) badges.push(`form повтор ×${e(meta.formRepeatCount)}`);
+      if (meta.charRepeatCount) badges.push(`character повтор ×${e(meta.charRepeatCount)}`);
+      if (meta.statsRepeatCount) badges.push(`stats2y повтор ×${e(meta.statsRepeatCount)}`);
+      if (meta.lowOutput) badges.push(e(meta.lowOutput));
+      return badges.map((b) => `<span class="tag" style="font-size:11px;padding:1px 5px;background:#fef3c7;color:#92400e;border-color:#fcd34d">${b}</span>`).join('');
+    };
+
     const renderCleanupResult = (r: any) => {
       if (!pgCleanupResBox) return;
       const e = __cliCtx.e;
       const reasonEntries = Object.entries(r.reasonCounts || {});
       const compEntries = Object.entries(r.byComp || {});
+      const rs = r.repeatStats || null;
+      const thresh = Number(r.repeatThreshold) || 10;
       const bg = r.applied ? '#f0fdf4' : '#f8fafc';
       const bd = r.applied ? '#86efac' : '#cbd5e1';
       pgCleanupResBox.hidden = false;
       setHtml(pgCleanupResBox, `<div style="background:${bg};border:1px solid ${bd};border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.45">
         <div style="font-weight:700;margin-bottom:4px">${r.applied ? '✅ Готово: выбранные описания обновлены и кэш в памяти перечитан' : '🔍 Предпросмотр загружен — база не изменена'}</div>
-        <div>Хранилище: <b>${r.storage === 'postgresql' ? 'PostgreSQL' : 'Локальный data/db.json'}</b> · Всего игроков: <b>${e(r.totalPlayers)}</b> · ${r.applied ? 'Обновлено' : 'Найдено к очистке'}: <b>${e(r.updateCount)}</b> · <code>--trim-long</code>: <b>${r.trimLong ? 'ВКЛ' : 'ВЫКЛ'}</b></div>
+        <div>Хранилище: <b>${r.storage === 'postgresql' ? 'PostgreSQL' : 'Локальный data/db.json'}</b> · Всего игроков: <b>${e(r.totalPlayers)}</b> · ${r.applied ? 'Обновлено' : 'Найдено к очистке'}: <b>${e(r.updateCount)}</b> · <code>--trim-long</code>: <b>${r.trimLong ? 'ВКЛ' : 'ВЫКЛ'}</b> · Порог повторов: <b>${e(thresh)}+</b></div>
+        ${rs ? `<div style="margin-top:4px" class="muted">Уникальных строк с ${e(thresh)}+ повторами — style: <b>${e(rs.styleTemplates10Plus || 0)}</b> · form: <b>${e(rs.formTemplates10Plus || 0)}</b> · character: <b>${e(rs.characterTemplates10Plus || 0)}</b> · stats2y: <b>${e(rs.stats2yTemplates10Plus || 0)}</b></div>` : ''}
         ${r.backupTable ? `<div style="margin-top:6px">Бэкап-таблица: <code>${e(r.backupTable)}</code><br/>Откат: <code style="user-select:all">${e(r.rollbackSql || '')}</code></div>` : ''}
         ${r.itemsTruncated ? `<div style="margin-top:4px;color:#92400e">В таблице показаны первые ${e((r.items || []).length)} строк — сузьте фильтры типов правок для точного выбора.</div>` : ''}
-        ${reasonEntries.length ? `<div style="margin-top:6px"><b>По типам правок:</b> ${reasonEntries.map(([k, v]) => `<span class="tag">${e(k)}: ${e(v)}</span>`).join(' ')}</div>` : '<div class="muted" style="margin-top:4px">По выбранным критериям описаний к очистке не найдено.</div>'}
+        ${reasonEntries.length ? `<div style="margin-top:6px"><b>По типам правок:</b> ${reasonEntries.map(([k, v]) => `<span class="tag">${e(CLEANUP_REASON_LABELS[k] || k)}: ${e(v)}</span>`).join(' ')}</div>` : '<div class="muted" style="margin-top:4px">По выбранным критериям описаний к очистке не найдено.</div>'}
         ${compEntries.length ? `<div style="margin-top:4px"><b>По лигам:</b> ${compEntries.map(([k, v]) => `${e(k)}: <b>${e(v)}</b>`).join(' · ')}</div>` : ''}
       </div>`);
     };
@@ -1057,7 +1090,7 @@ export async function renderAdminAiSystemSettingsTab(rt: AdminTabRuntime): Promi
           </select>
           <select id="pg_cln_reason" style="width:auto;min-width:170px;margin:0;padding:6px 8px;font-size:12px">
             <option value="all"${cleanupReasonFilter === 'all' ? ' selected' : ''}>Все типы правок</option>
-            ${reasons.map((rKey) => `<option value="${e(rKey)}"${cleanupReasonFilter === rKey ? ' selected' : ''}>${e(rKey)} (${cleanupItems.filter((x) => (x.changes || []).includes(rKey)).length})</option>`).join('')}
+            ${reasons.map((rKey) => `<option value="${e(rKey)}"${cleanupReasonFilter === rKey ? ' selected' : ''}>${e(CLEANUP_REASON_LABELS[rKey] || rKey)} (${cleanupItems.filter((x) => (x.changes || []).includes(rKey)).length})</option>`).join('')}
           </select>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:12px">
@@ -1076,7 +1109,8 @@ export async function renderAdminAiSystemSettingsTab(rt: AdminTabRuntime): Promi
                 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
                   <b>${e(it.name)}</b>
                   <span class="muted">${e(it.team)} · ${e(it.comp)}${it.pos ? ' · ' + e(it.pos) : ''}</span>
-                  ${(it.changes || []).map((ch: string) => `<span class="tag" style="font-size:11px;padding:1px 5px">${e(ch)}</span>`).join('')}
+                  ${(it.changes || []).map((ch: string) => `<span class="tag" style="font-size:11px;padding:1px 5px">${e(CLEANUP_REASON_LABELS[ch] || ch)}</span>`).join('')}
+                  ${formatCleanupMetaBadges(it.meta, e)}
                 </div>
                 ${(it.diffs || []).map((d: any) => `<div style="margin-top:4px;font-size:11px;border-left:2px solid #cbd5e1;padding-left:6px">
                   <div><b>${e(d.field)}</b> <span class="muted">(${e(d.beforeLen)} → ${e(d.afterLen)} симв.)</span></div>
@@ -1153,7 +1187,9 @@ export async function renderAdminAiSystemSettingsTab(rt: AdminTabRuntime): Promi
       if (pgCleanupConfirmYes) pgCleanupConfirmYes.disabled = true;
       if (pgCleanupConfirmBox) pgCleanupConfirmBox.hidden = true;
       try {
-        const payload: any = { apply, trimLong, reasons, includeItems: !apply };
+        const threshEl = __cliCtx.$('#pg_cleanup_repeat_threshold') as HTMLInputElement | null;
+        const repeatThreshold = Math.max(2, Math.min(100, Math.floor(Number(threshEl?.value) || 10)));
+        const payload: any = { apply, trimLong, repeatThreshold, reasons, includeItems: !apply };
         if (apply) payload.selectedIds = Array.from(cleanupSelectedIds);
         const r = await __cliCtx.act(() => __cliCtx.api('/admin/database/cleanup-player-templates', payload));
         if (r) {

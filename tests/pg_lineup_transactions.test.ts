@@ -16,6 +16,7 @@ import {
   normalizeCoachReputation,
   normalizeCoachStyle
 } from "../scripts/cleanup_staff_officials_core.mjs";
+import { buildCleanupPlan } from "../scripts/cleanup_player_templates_core.mjs";
 
 type TableMap = Record<string, Map<string, any>>;
 
@@ -1157,5 +1158,190 @@ describe("PostgreSQL transactional lineup, dict, session & fallback safeguards",
     worldSrv.buildDerbyList = () => [];
     const seeded = worldSrv.seed();
     assert.equal(seeded.settings.systemPrompt, promptText);
+  });
+
+  it("cleanup_player_templates_core replaces 10+ repeated templates with league-aware neutrals, strips low-output hype, preserves unique profiles, and is idempotent", () => {
+    const repeatedStyle = "Универсальный атакующий полузащитник с редким сочетанием скорости и паса.";
+    const repeatedForm = "Оптимальные кондиции после сборов команды";
+    const repeatedChar = "Спокойный профессионал с устойчивой психикой";
+    const repeatedStatsLong = "Уверенно держал темп на протяжении двух полных сезонов без спадов в игре";
+    const shortDefStats = "42 матча, 0 голов, 0 передач";
+
+    const rows: any[] = [];
+    for (let i = 0; i < 10; i++) {
+      rows.push({
+        id: `tpl_${i}`,
+        pos: i,
+        comp: i < 5 ? "fnl" : "media",
+        team_name: i < 5 ? "Клуб ФНЛ" : "Медиа Клуб",
+        data: {
+          id: `tpl_${i}`,
+          name: `Шаблонный ${i}`,
+          pos: "АП",
+          style: repeatedStyle,
+          form: repeatedForm,
+          character: repeatedChar,
+          stats2y: repeatedStatsLong,
+        },
+      });
+    }
+    // 10 defenders with identical short stat line (<30 chars) should NOT be wiped as boilerplate
+    for (let i = 0; i < 10; i++) {
+      rows.push({
+        id: `def_${i}`,
+        pos: 10 + i,
+        comp: "rpl",
+        team_name: "Клуб РПЛ",
+        data: {
+          id: `def_${i}`,
+          name: `Защитник ${i}`,
+          pos: "ЦЗ",
+          style: `Индивидуальное описание защитника номер ${i}: хорош в выборе позиции и первом пасе.`,
+          form: `Готов к матчу тура №${i + 1}, отыграл 90 минут.`,
+          character: `Характер игрока ${i}: выдержанный и сосредоточенный.`,
+          stats2y: shortDefStats,
+        },
+      });
+    }
+    // Unique profile with 48 matches and 1 G+A and hype epithet
+    rows.push({
+      id: "low_out",
+      pos: 20,
+      comp: "2la_gold",
+      team_name: "Клуб 2Л",
+      data: {
+        id: "low_out",
+        name: "Хайп Низкий",
+        pos: "ЛВ",
+        style: "Быстрый левый вингер, разрывает оборону на скорости, любит смещаться в центр.",
+        form: "Тренируется в общей группе после небольшого ушиба.",
+        stats2y: "48 матчей, 1 гол, 0 передач",
+      },
+    });
+    // Unique profile with 45 matches and 5 G+A and hype epithet (should stay untouched)
+    rows.push({
+      id: "high_out",
+      pos: 21,
+      comp: "rpl",
+      team_name: "Клуб РПЛ",
+      data: {
+        id: "high_out",
+        name: "Лидер",
+        pos: "ЛВ",
+        style: "Быстрый левый вингер, разрывает оборону на скорости, любит смещаться в центр.",
+        form: "В последних турах забил победный мяч.",
+        stats2y: "45 матчей, 3 гола, 2 передачи",
+      },
+    });
+    // Unique profile with 20 matches and 0 G+A (<40 matches, should stay untouched)
+    rows.push({
+      id: "young_low",
+      pos: 22,
+      comp: "rpl",
+      team_name: "Клуб РПЛ",
+      data: {
+        id: "young_low",
+        name: "Молодой",
+        pos: "ЦФ",
+        style: "Молодой форвард, разрывает оборону на скорости в контратаках.",
+        stats2y: "20 матчей, 0 голов, 0 передач",
+      },
+    });
+
+    const plan = buildCleanupPlan(rows, { includeItems: true });
+    assert.equal(plan.repeatThreshold, 10);
+    assert.deepEqual(plan.repeatStats, {
+      styleTemplates10Plus: 1,
+      formTemplates10Plus: 1,
+      characterTemplates10Plus: 1,
+      stats2yTemplates10Plus: 1,
+    });
+    assert.equal(plan.updateCount, 11);
+
+    const tplFnl = plan.toUpdate.find((x: any) => x.id === "tpl_0");
+    assert.ok(tplFnl);
+    assert.match(tplFnl.next.style, /Первой лиги/);
+    assert.match(tplFnl.next.form, /Первой лиги/);
+    assert.match(tplFnl.next.character, /Первой лиги/);
+    assert.match(tplFnl.next.stats2y, /Первой лиги/);
+    assert.equal(tplFnl.meta.styleRepeatCount, 10);
+
+    const tplMedia = plan.toUpdate.find((x: any) => x.id === "tpl_5");
+    assert.ok(tplMedia);
+    assert.match(tplMedia.next.style, /Медиалиги/);
+
+    const lowOut = plan.toUpdate.find((x: any) => x.id === "low_out");
+    assert.ok(lowOut);
+    assert.deepEqual(lowOut.changes, ["style:hype_mismatch"]);
+    assert.doesNotMatch(lowOut.next.style, /разрывает оборону/i);
+    assert.match(lowOut.next.style, /любит смещаться в центр/i);
+    assert.equal(lowOut.meta.lowOutput, "48 игр, 1 Г+П");
+
+    assert.equal(plan.toUpdate.find((x: any) => x.id === "def_0"), undefined);
+    assert.equal(plan.toUpdate.find((x: any) => x.id === "high_out"), undefined);
+    assert.equal(plan.toUpdate.find((x: any) => x.id === "young_low"), undefined);
+
+    // Idempotency check
+    const updatedMap = new Map(plan.toUpdate.map((x: any) => [x.id, x.next]));
+    const secondRows = rows.map((r) => (updatedMap.has(r.id) ? { ...r, data: updatedMap.get(r.id) } : r));
+    const secondPlan = buildCleanupPlan(secondRows, { includeItems: true });
+    assert.equal(secondPlan.updateCount, 0);
+  });
+
+  it("POST /api/admin/database/cleanup-player-templates returns repeatStats and filters style:hype_mismatch and stats2y:template", async () => {
+    const { app, db, srv } = makeTestHarness();
+    srv.pgActive = false;
+    srv.pgRequired = false;
+    db.teams = [{ id: "t1", name: "Клуб ФНЛ", comp: "fnl" }];
+    db.players = [
+      {
+        id: "h1",
+        name: "БезГолов",
+        teamId: "t1",
+        pos: "ПВ",
+        style: "Фланговый полузащитник, разрывает оборону, активно прессингует.",
+        stats2y: "44 матча, 1 гол, 1 передача",
+      },
+      {
+        id: "s1",
+        name: "ШаблонСтат",
+        teamId: "t1",
+        pos: "ЦП",
+        style: "Уникальный стиль центрального полузащитника.",
+        stats2y: "Два последних сезона проводит на хорошем уровне в основе команды.",
+      },
+    ];
+
+    const { server, base } = await startServer(app);
+    try {
+      const hypeRes = await fetch(`${base}/api/admin/database/cleanup-player-templates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apply: false, repeatThreshold: 10, reasons: ["style:hype_mismatch"], includeItems: true }),
+      });
+      assert.equal(hypeRes.status, 200);
+      const hypeBody: any = await hypeRes.json();
+      assert.equal(hypeBody.ok, 1);
+      assert.equal(hypeBody.repeatThreshold, 10);
+      assert.ok(hypeBody.repeatStats);
+      assert.equal(hypeBody.updateCount, 1);
+      assert.equal(hypeBody.items[0].id, "h1");
+      assert.equal(hypeBody.items[0].meta.lowOutput, "44 игр, 2 Г+П");
+
+      const statsRes = await fetch(`${base}/api/admin/database/cleanup-player-templates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apply: false, repeatThreshold: 10, reasons: ["stats2y:template"], includeItems: true }),
+      });
+      assert.equal(statsRes.status, 200);
+      const statsBody: any = await statsRes.json();
+      assert.equal(statsBody.ok, 1);
+      assert.equal(statsBody.updateCount, 1);
+      assert.equal(statsBody.items[0].id, "s1");
+      assert.equal(statsBody.reasonCounts["stats2y:template"], 1);
+    } finally {
+      server.closeAllConnections?.();
+      server.close();
+    }
   });
 });

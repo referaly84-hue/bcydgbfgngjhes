@@ -3,9 +3,14 @@
 import pg from "pg";
 import { buildCleanupBackupTableName, buildCleanupPlan } from "./cleanup_player_templates_core.mjs";
 
-const args = new Set(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const args = new Set(rawArgs);
 const APPLY = args.has("--apply");
 const TRIM_LONG = args.has("--trim-long");
+const thresholdArg = rawArgs.find((a) => a.startsWith("--repeat-threshold="));
+const REPEAT_THRESHOLD = thresholdArg
+  ? Math.max(2, Math.min(100, Math.floor(Number(thresholdArg.split("=")[1]) || 10)))
+  : 10;
 const DATABASE_URL = String(process.env.DATABASE_URL || process.env.POSTGRES_URL || "").trim();
 
 if (!DATABASE_URL) {
@@ -52,25 +57,42 @@ async function main() {
       ORDER BY p.pos, p.id
     `);
 
-    const plan = buildCleanupPlan(res.rows, { trimLong: TRIM_LONG });
+    const plan = buildCleanupPlan(res.rows, { trimLong: TRIM_LONG, repeatThreshold: REPEAT_THRESHOLD });
 
     console.log(`Режим: ${APPLY ? "APPLY (запись в БД)" : "DRY-RUN (только просмотр)"}`);
     console.log(`Обрезка длинных досье (--trim-long): ${TRIM_LONG ? "ВКЛ" : "ВЫКЛ"}`);
+    console.log(`Порог повторов (--repeat-threshold): ${plan.repeatThreshold}+`);
     console.log(`Всего игроков: ${plan.totalPlayers}`);
     console.log(`Будет обновлено игроков: ${plan.updateCount}`);
+    console.log("Уникальных шаблонов с повторами:", JSON.stringify(plan.repeatStats, null, 2));
     console.log("По типам правок:", JSON.stringify(plan.reasonCounts, null, 2));
     console.log("По лигам:", JSON.stringify(plan.byComp, null, 2));
 
     console.log("\nПримеры (до → после):");
     for (const item of plan.samples) {
-      console.log(`\n• ${item.name} (${item.team}, ${item.comp}) [${item.changes.join(", ")}]`);
+      const metaParts = [];
+      if (item.meta?.styleRepeatCount) metaParts.push(`style повтор ×${item.meta.styleRepeatCount}`);
+      if (item.meta?.formRepeatCount) metaParts.push(`form повтор ×${item.meta.formRepeatCount}`);
+      if (item.meta?.charRepeatCount) metaParts.push(`character повтор ×${item.meta.charRepeatCount}`);
+      if (item.meta?.statsRepeatCount) metaParts.push(`stats2y повтор ×${item.meta.statsRepeatCount}`);
+      if (item.meta?.lowOutput) metaParts.push(item.meta.lowOutput);
+      const metaStr = metaParts.length ? ` {${metaParts.join(", ")}}` : "";
+      console.log(`\n• ${item.name} (${item.team}, ${item.comp}) [${item.changes.join(", ")}]${metaStr}`);
       if (item.styleBefore !== null) {
-        console.log(`  style ДО:    ${item.styleBefore}`);
-        console.log(`  style ПОСЛЕ: ${item.styleAfter}`);
+        console.log(`  style ДО:        ${item.styleBefore}`);
+        console.log(`  style ПОСЛЕ:     ${item.styleAfter}`);
       }
       if (item.formBefore !== null) {
-        console.log(`  form ДО:     ${item.formBefore}`);
-        console.log(`  form ПОСЛЕ:  ${item.formAfter}`);
+        console.log(`  form ДО:         ${item.formBefore}`);
+        console.log(`  form ПОСЛЕ:      ${item.formAfter}`);
+      }
+      if (item.characterBefore !== null) {
+        console.log(`  character ДО:    ${item.characterBefore}`);
+        console.log(`  character ПОСЛЕ: ${item.characterAfter}`);
+      }
+      if (item.stats2yBefore !== null) {
+        console.log(`  stats2y ДО:      ${item.stats2yBefore}`);
+        console.log(`  stats2y ПОСЛЕ:   ${item.stats2yAfter}`);
       }
     }
 
